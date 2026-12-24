@@ -19,11 +19,19 @@ const PRINT_STYLES = `
   }
 `;
 
-const formatTime = (value) =>
-  new Date(value).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+const formatTime = (value) => {
+  if (!value) return 'N/A';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return 'N/A';
+  return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+};
 
-const formatDate = (value) =>
-  new Date(value).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const formatDate = (value) => {
+  if (!value) return 'N/A';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return 'N/A';
+  return d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+};
 
 /**
  * Draws a decorative barcode from the booking reference.
@@ -93,7 +101,7 @@ function Confirmation() {
     return <div className="container" style={{ padding: '3rem 0' }}><div className="spinner" /></div>;
   }
 
-  const flight = booking.flightId || {};
+  const flight = booking.flightId || booking.flightSnapshot || {};
   const isCancelled = booking.status === 'CANCELLED';
 
   return (
@@ -122,19 +130,19 @@ function Confirmation() {
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '1.75rem 0' }}>
           <div>
-            <div style={{ fontSize: '2.2rem', fontWeight: 700 }}>{flight.sourceAirport}</div>
+            <div style={{ fontSize: '2.2rem', fontWeight: 700 }}>{flight.sourceAirport || '---'}</div>
             <div style={{ color: 'var(--text-secondary)' }}>{formatTime(flight.departureTime)}</div>
           </div>
           <div style={{ color: 'var(--accent-gold)', fontSize: '1.5rem' }}>✈ ➔</div>
           <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: '2.2rem', fontWeight: 700 }}>{flight.destinationAirport}</div>
+            <div style={{ fontSize: '2.2rem', fontWeight: 700 }}>{flight.destinationAirport || '---'}</div>
             <div style={{ color: 'var(--text-secondary)' }}>{formatTime(flight.arrivalTime)}</div>
           </div>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem', marginBottom: '1.5rem' }}>
           <Field label="Booking Ref" value={booking.bookingReference} />
-          <Field label="Flight" value={flight.flightNumber} />
+          <Field label="Flight" value={flight.flightNumber || 'N/A'} />
           <Field label="Date" value={formatDate(flight.departureTime)} />
           <Field label="Gate" value="TBA" />
         </div>

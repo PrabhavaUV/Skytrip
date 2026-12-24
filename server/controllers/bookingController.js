@@ -114,6 +114,7 @@ const createBooking = async (req, res, next) => {
     }
 
     const now = new Date();
+    const userObjectId = new mongoose.Types.ObjectId(req.user.id);
     const chosenSeats = [];
     for (const seatNumber of seatNumbers) {
       const seat = flight.seats.find((s) => s.seatNumber === seatNumber);
@@ -124,6 +125,9 @@ const createBooking = async (req, res, next) => {
         seat.seatStatus === 'HOLD' && seat.heldUntil && new Date(seat.heldUntil) > now;
       if (!holdIsActive) {
         return fail(res, 409, `Seat ${seatNumber} is no longer held for you. Please select it again.`);
+      }
+      if (!seat.heldBy || seat.heldBy.toString() !== req.user.id) {
+        return fail(res, 409, `Seat ${seatNumber} is currently held by another user.`);
       }
       chosenSeats.push(seat);
     }
@@ -164,18 +168,72 @@ const createBooking = async (req, res, next) => {
       return fail(res, 400, 'Insufficient wallet balance');
     }
 
-    // ── 4c. Book the seats and save the booking ──────────────
-    try {
-      chosenSeats.forEach((seat) => {
-        seat.seatStatus = 'BOOKED';
-        seat.heldUntil = null;
+    // ── 4c. Atomically book seats (only if STILL held by this user) & save booking ──
+    const reverseWalletDebit = async (description) => {
+      await User.findByIdAndUpdate(req.user.id, {
+        $inc: { walletBalance: totalAmount },
+        $push: {
+          walletTransactions: {
+            type: 'REFUND',
+            amount: totalAmount,
+            description
+          }
+        }
       });
-      await flight.save();
+    };
 
+    const claimTime = new Date();
+    const bookedFlight = await Flight.findOneAndUpdate(
+      {
+        _id: flightId,
+        seats: {
+          $all: seatNumbers.map((seatNumber) => ({
+            $elemMatch: {
+              seatNumber,
+              seatStatus: 'HOLD',
+              heldBy: userObjectId,
+              heldUntil: { $gt: claimTime }
+            }
+          }))
+        }
+      },
+      {
+        $set: {
+          'seats.$[s].seatStatus': 'BOOKED',
+          'seats.$[s].heldUntil': null,
+          'seats.$[s].heldBy': null
+        }
+      },
+      {
+        arrayFilters: [
+          {
+            's.seatNumber': { $in: seatNumbers },
+            's.seatStatus': 'HOLD',
+            's.heldBy': userObjectId
+          }
+        ],
+        new: true
+      }
+    );
+
+    if (!bookedFlight) {
+      await reverseWalletDebit(`Payment reversed, seat lock conflict on flight ${flight.flightNumber}`);
+      return fail(res, 409, 'One or more seats are no longer held by you or were already booked.');
+    }
+
+    try {
       const booking = await Booking.create({
         bookingReference: generateBookingRef(),
         userId: req.user.id,
         flightId,
+        flightSnapshot: {
+          flightNumber: flight.flightNumber,
+          aircraftType: flight.aircraftType,
+          sourceAirport: flight.sourceAirport,
+          destinationAirport: flight.destinationAirport,
+          departureTime: flight.departureTime,
+          arrivalTime: flight.arrivalTime
+        },
         passengers,
         seatNumbers,
         totalAmount,
@@ -195,19 +253,10 @@ const createBooking = async (req, res, next) => {
       });
     } catch (saveError) {
       // ── 5. Something failed after we took the money: undo it ──
-      await User.findByIdAndUpdate(req.user.id, {
-        $inc: { walletBalance: totalAmount },
-        $push: {
-          walletTransactions: {
-            type: 'REFUND',
-            amount: totalAmount,
-            description: `Payment reversed, booking for flight ${flight.flightNumber} failed`
-          }
-        }
-      });
+      await reverseWalletDebit(`Payment reversed, booking for flight ${flight.flightNumber} failed`);
       await Flight.updateOne(
         { _id: flightId },
-        { $set: { 'seats.$[s].seatStatus': 'AVAILABLE', 'seats.$[s].heldUntil': null } },
+        { $set: { 'seats.$[s].seatStatus': 'AVAILABLE', 'seats.$[s].heldUntil': null, 'seats.$[s].heldBy': null } },
         { arrayFilters: [{ 's.seatNumber': { $in: seatNumbers }, 's.seatStatus': 'BOOKED' }] }
       );
       throw saveError;
@@ -215,6 +264,14 @@ const createBooking = async (req, res, next) => {
   } catch (error) {
     next(error);
   }
+};
+
+const serializeBooking = (bookingDoc) => {
+  const obj = bookingDoc.toObject();
+  if (!obj.flightId && obj.flightSnapshot) {
+    obj.flightId = obj.flightSnapshot;
+  }
+  return obj;
 };
 
 /* ════════════════════════════════════════════════════════════════
@@ -230,7 +287,11 @@ const getUserBookings = async (req, res, next) => {
       .populate('flightId', FLIGHT_FIELDS)
       .sort({ createdAt: -1 });
 
-    return res.status(200).json({ success: true, count: bookings.length, bookings });
+    return res.status(200).json({
+      success: true,
+      count: bookings.length,
+      bookings: bookings.map(serializeBooking)
+    });
   } catch (error) {
     next(error);
   }
@@ -252,7 +313,7 @@ const getBookingById = async (req, res, next) => {
 
     if (!booking) return fail(res, 404, 'Booking not found');
 
-    return res.status(200).json({ success: true, booking });
+    return res.status(200).json({ success: true, booking: serializeBooking(booking) });
   } catch (error) {
     next(error);
   }
@@ -283,15 +344,16 @@ const cancelBooking = async (req, res, next) => {
     }
 
     const flight = await Flight.findById(booking.flightId);
-    if (!flight) return fail(res, 404, 'The flight for this booking no longer exists');
+    const departureTime = flight ? flight.departureTime : booking.flightSnapshot?.departureTime;
+    if (!departureTime) return fail(res, 404, 'The flight for this booking no longer exists');
 
-    if (new Date(flight.departureTime) <= new Date()) {
+    if (new Date(departureTime) <= new Date()) {
       return fail(res, 400, 'This flight has already departed and cannot be cancelled');
     }
 
     // ── 2. Work out the refund ───────────────────────────────
     const { hoursUntilDeparture, refundPercentage, refundAmount } =
-      calculateRefund(flight.departureTime, booking.totalAmount);
+      calculateRefund(departureTime, booking.totalAmount);
 
     // ── 3. Mark CANCELLED ────────────────────────────────────
     // The filter "status: CONFIRMED" stops a double click from refunding twice.
@@ -323,14 +385,20 @@ const cancelBooking = async (req, res, next) => {
       updatedUser = await User.findById(req.user.id);
     }
 
-    // ── 5. Free the seats ────────────────────────────────────
-    flight.seats.forEach((seat) => {
-      if (booking.seatNumbers.includes(seat.seatNumber)) {
-        seat.seatStatus = 'AVAILABLE';
-        seat.heldUntil = null;
-      }
-    });
-    await flight.save();
+    // ── 5. Free the seats atomically (when the flight document still exists) ──
+    if (flight) {
+      await Flight.updateOne(
+        { _id: flight._id },
+        {
+          $set: {
+            'seats.$[s].seatStatus': 'AVAILABLE',
+            'seats.$[s].heldUntil': null,
+            'seats.$[s].heldBy': null
+          }
+        },
+        { arrayFilters: [{ 's.seatNumber': { $in: booking.seatNumbers } }] }
+      );
+    }
 
     const message = refundAmount > 0
       ? `Booking cancelled. ₹${formatRupees(refundAmount)} (${refundPercentage}%) has been refunded to your wallet.`

@@ -195,7 +195,7 @@ function BookingSummary() {
         )}
 
         <p style={{ textAlign: 'center', marginTop: '1rem' }}>
-          <Link to={`/flights/${flightId}`} style={{ color: 'var(--text-secondary)' }}>
+          <Link to={`/flights/${flightId}`} state={{ passengers }} style={{ color: 'var(--text-secondary)' }}>
             Back to seat selection
           </Link>
         </p>

@@ -25,14 +25,7 @@ const Navbar = () => {
         padding: '0.875rem 0'
       }}
     >
-      <div
-        className="container"
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center'
-        }}
-      >
+      <div className="container navbar-container">
         {/* Brand */}
         <Link
           to="/"
@@ -51,7 +44,7 @@ const Navbar = () => {
         </Link>
 
         {/* Navigation Items */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem' }}>
+        <div className="navbar-links">
           <Link
             to="/"
             style={{

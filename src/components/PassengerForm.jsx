@@ -101,10 +101,31 @@ const evaluatePassengers = (passengerList) => {
  * Dynamic Passenger Details Form
  * Props:
  *  - selectedSeats: Array of seat numbers (e.g. ['E1A', 'E1B'])
+ *  - initialPassengers: Optional pre-filled passengers (e.g. when returning from checkout)
  *  - onPassengersChange: ({ passengers, isValid, errors }) => void
  */
-function PassengerForm({ selectedSeats = [], onPassengersChange }) {
-  const [passengers, setPassengers] = useState(() => selectedSeats.map(createEmptyPassenger));
+function PassengerForm({ selectedSeats = [], initialPassengers = [], onPassengersChange }) {
+  const initialMapRef = useRef(
+    new Map(
+      (Array.isArray(initialPassengers) ? initialPassengers : [])
+        .filter((p) => p?.seatNumber)
+        .map((p) => [p.seatNumber, p])
+    )
+  );
+  const prevSeatsRef = useRef(selectedSeats);
+
+  const resolvePassengerForSeat = (seatNum, prevList = []) => {
+    const existing = prevList.find((p) => p.seatNumber === seatNum);
+    if (existing) return existing;
+    if (initialMapRef.current.has(seatNum)) {
+      return initialMapRef.current.get(seatNum);
+    }
+    return createEmptyPassenger(seatNum);
+  };
+
+  const [passengers, setPassengers] = useState(() =>
+    selectedSeats.map((seatNum) => resolvePassengerForSeat(seatNum, []))
+  );
   const [touchedFields, setTouchedFields] = useState({});
   const [errors, setErrors] = useState({});
 
@@ -115,11 +136,16 @@ function PassengerForm({ selectedSeats = [], onPassengersChange }) {
 
   // Synchronize passenger entries whenever seats are added or removed
   useEffect(() => {
+    // Discard prefilled snapshot for seats the user explicitly deselected
+    prevSeatsRef.current.forEach((seatNum) => {
+      if (!selectedSeats.includes(seatNum)) {
+        initialMapRef.current.delete(seatNum);
+      }
+    });
+    prevSeatsRef.current = selectedSeats;
+
     setPassengers((prevPassengers) =>
-      selectedSeats.map((seatNum) => {
-        const existing = prevPassengers.find((p) => p.seatNumber === seatNum);
-        return existing || createEmptyPassenger(seatNum);
-      })
+      selectedSeats.map((seatNum) => resolvePassengerForSeat(seatNum, prevPassengers))
     );
 
     setTouchedFields((prev) => {

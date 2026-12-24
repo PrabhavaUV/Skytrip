@@ -17,6 +17,14 @@ const bookingSchema = new mongoose.Schema({
   bookingReference: { type: String, required: true, unique: true }, // SKY-YYMMDD-XXXXX
   userId:           { type: mongoose.Schema.Types.ObjectId, ref: 'User',   required: true },
   flightId:         { type: mongoose.Schema.Types.ObjectId, ref: 'Flight', required: true },
+  flightSnapshot: {
+    flightNumber:       { type: String },
+    aircraftType:       { type: String },
+    sourceAirport:      { type: String },
+    destinationAirport: { type: String },
+    departureTime:      { type: Date },
+    arrivalTime:        { type: Date }
+  },
   passengers:       [passengerDetailSchema],
   seatNumbers:      [{ type: String, required: true }],
   totalAmount:      { type: Number, required: true },

@@ -38,7 +38,7 @@ exports.register = async (req, res, next) => {
       email: email.toLowerCase().trim(),
       password,
       phone: phone.trim(),
-      role: role === 'ADMIN' ? 'ADMIN' : 'CUSTOMER',
+      role: 'CUSTOMER',
       walletBalance: 5000.00,
       walletTransactions: [
         {

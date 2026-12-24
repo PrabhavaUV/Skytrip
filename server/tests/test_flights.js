@@ -82,20 +82,16 @@ async function runTests() {
 
     // ── Test 3: Admin Auth & Add Flight (POST /api/flights) ─────────
     console.log('\nTest 3: POST /api/flights with Admin credentials');
-    const adminEmail = `admin_${Date.now()}@skytrip.com`;
-    const regRes = await fetch(`${BASE_URL}/api/auth/register`, {
+    const loginRes = await fetch(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        name: 'Admin Tester',
-        email: adminEmail,
-        password: 'Password@123',
-        phone: '9988776655',
-        role: 'ADMIN',
+        email: process.env.SEED_ADMIN_EMAIL || 'admin@skytrip.com',
+        password: process.env.SEED_ADMIN_PASSWORD || 'Admin@123',
       }),
     });
-    const regData = await regRes.json();
-    const adminToken = regData.token;
+    const loginData = await loginRes.json();
+    const adminToken = loginData.token;
 
     if (!adminToken) {
       console.log('  ℹ️  Admin register token not obtained (check MongoDB). Skipping admin POST.');

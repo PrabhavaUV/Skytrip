@@ -93,7 +93,10 @@ function SearchFlights() {
   };
 
   return (
-    <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '2rem 1.5rem', width: '100%' }}>
+    <div
+      className="search-page-container"
+      style={{ maxWidth: '1200px', margin: '0 auto', padding: '2rem 1.5rem', width: '100%' }}
+    >
       {/* Search Header Bar */}
       <div
         style={{
@@ -115,7 +118,7 @@ function SearchFlights() {
             justifyContent: 'space-between',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', maxWidth: '100%', minWidth: 0 }}>
             <div>
               <span style={{ fontSize: '0.75rem', color: '#94a3b8', display: 'block' }}>From</span>
               <input
@@ -162,7 +165,7 @@ function SearchFlights() {
               />
             </div>
 
-            <div>
+            <div style={{ minWidth: 0, maxWidth: '100%' }}>
               <span style={{ fontSize: '0.75rem', color: '#94a3b8', display: 'block' }}>Departure</span>
               <input
                 type="date"
@@ -176,6 +179,8 @@ function SearchFlights() {
                   padding: '0.4rem 0.6rem',
                   fontSize: '0.9rem',
                   colorScheme: 'dark',
+                  width: 'auto',
+                  maxWidth: '100%',
                 }}
               />
             </div>
@@ -209,23 +214,16 @@ function SearchFlights() {
       </div>
 
       {/* Main Results Layout */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '280px 1fr',
-          gap: '2rem',
-          alignItems: 'start',
-        }}
-      >
+      <div className="search-results-layout">
         {/* Left Filter Sidebar */}
         <aside>
           <FlightFilter filters={filters} onFilterChange={handleFilterChange} />
         </aside>
 
         {/* Right Flight Cards Stream */}
-        <main style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+        <main style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', minWidth: 0 }}>
           {/* Header Summary */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
             <h2 style={{ fontSize: '1.3rem', color: '#f8fafc', margin: 0, fontWeight: 700 }}>
               {fromParam && toParam
                 ? `${fromParam} to ${toParam} Flights`

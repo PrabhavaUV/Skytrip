@@ -7,6 +7,7 @@ const seatSchema = new mongoose.Schema({
   seatType:   { type: String, enum: ['WINDOW', 'AISLE', 'MIDDLE'], default: 'MIDDLE' },
   seatStatus: { type: String, enum: ['AVAILABLE', 'HOLD', 'BOOKED'], default: 'AVAILABLE' },
   heldUntil:  { type: Date, default: null },            // Tracks 5-minute hold expiry
+  heldBy:     { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   price:      { type: Number, required: true }
 });
 

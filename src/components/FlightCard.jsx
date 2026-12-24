@@ -23,11 +23,11 @@ function FlightCard({ flight }) {
 
   return (
     <div
+      className="flight-card"
       style={{
         background: '#131b2e',
         borderRadius: '12px',
         border: '1px solid #1e293b',
-        padding: '1.5rem',
         display: 'flex',
         flexDirection: 'column',
         gap: '1.25rem',
@@ -81,17 +81,9 @@ function FlightCard({ flight }) {
       </div>
 
       {/* Flight Timeline: Origin -> Path -> Destination */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr auto 1fr',
-          alignItems: 'center',
-          gap: '1rem',
-          textAlign: 'center',
-        }}
-      >
+      <div className="flight-card-timeline">
         {/* Source */}
-        <div style={{ textAlign: 'left' }}>
+        <div style={{ textAlign: 'left', minWidth: 0 }}>
           <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#f8fafc' }}>
             {flight.sourceAirport}
           </div>
@@ -104,7 +96,7 @@ function FlightCard({ flight }) {
         </div>
 
         {/* Duration Vector */}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: '120px' }}>
+        <div className="flight-duration-track">
           <span style={{ fontSize: '0.75rem', color: '#94a3b8', marginBottom: '0.25rem' }}>
             {durationStr} • Non-stop
           </span>
@@ -124,7 +116,7 @@ function FlightCard({ flight }) {
         </div>
 
         {/* Destination */}
-        <div style={{ textAlign: 'right' }}>
+        <div style={{ textAlign: 'right', minWidth: 0 }}>
           <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#f8fafc' }}>
             {flight.destinationAirport}
           </div>

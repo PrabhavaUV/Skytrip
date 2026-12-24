@@ -119,6 +119,8 @@ function AddFlight() {
 
   const handleDelete = async (flightId, flightNum) => {
     if (!window.confirm(`Are you sure you want to delete flight ${flightNum}?`)) return;
+    setSuccessMessage('');
+    setErrorMessage('');
 
     try {
       const res = await fetch(`/api/flights/${flightId}`, {
@@ -129,9 +131,10 @@ function AddFlight() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Failed to delete');
+      setSuccessMessage(data.message || `Flight ${flightNum} deleted successfully`);
       loadFlights();
     } catch (err) {
-      alert(`Error deleting flight: ${err.message}`);
+      setErrorMessage(err.message);
     }
   };
 

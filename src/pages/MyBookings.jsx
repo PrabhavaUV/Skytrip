@@ -14,10 +14,14 @@ import RefundModal from '../components/RefundModal';
 const rupees = (amount) =>
   `₹${Number(amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const formatDateTime = (value) =>
-  new Date(value).toLocaleString('en-IN', {
+const formatDateTime = (value) => {
+  if (!value) return 'N/A';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return 'N/A';
+  return d.toLocaleString('en-IN', {
     day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true
   });
+};
 
 function MyBookings() {
   const { user, token, loading, updateWalletBalance } = useAuth();
@@ -80,7 +84,7 @@ function MyBookings() {
       )}
 
       {!fetching && bookings.map((booking) => {
-        const flight = booking.flightId || {};
+        const flight = booking.flightId || booking.flightSnapshot || {};
         const isConfirmed = booking.status === 'CONFIRMED';
 
         return (

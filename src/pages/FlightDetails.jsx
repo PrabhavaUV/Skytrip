@@ -14,19 +14,56 @@ function FlightDetails() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Selected seats are populated only after backend hold succeeds
+  // Selected seats and hold expiry are synchronized with the user's active server holds
   const [selectedSeats, setSelectedSeats] = useState([]);
   const [passengerData, setPassengerData] = useState({ passengers: [], isValid: false });
   const [holdError, setHoldError] = useState('');
-  const [holdTimer, setHoldTimer] = useState(null); // seconds remaining
+  const [holdExpiryMs, setHoldExpiryMs] = useState(null);
+  const [holdTimer, setHoldTimer] = useState(null); // seconds remaining until earliest hold expires
+  const [restoredPassengers] = useState(() =>
+    Array.isArray(location.state?.passengers) ? location.state.passengers : []
+  );
   const handledRestoreKeyRef = useRef(null);
+  const selectedSeatsRef = useRef(selectedSeats);
+  selectedSeatsRef.current = selectedSeats;
+
+  const syncHeldStateFromFlight = useCallback((flightData) => {
+    const nowMs = Date.now();
+    const myActiveHeld = (flightData?.seats || []).filter(
+      (s) => s.heldByMe && s.heldUntil && new Date(s.heldUntil).getTime() > nowMs
+    );
+
+    if (myActiveHeld.length > 0) {
+      const heldSeatNumbers = myActiveHeld.map((s) => s.seatNumber);
+      const earliestExpiryMs = Math.min(
+        ...myActiveHeld.map((s) => new Date(s.heldUntil).getTime())
+      );
+
+      setSelectedSeats((prev) => {
+        const kept = prev.filter((seatNum) => heldSeatNumbers.includes(seatNum));
+        const added = heldSeatNumbers.filter((seatNum) => !kept.includes(seatNum));
+        const merged = [...kept, ...added];
+        if (merged.length === prev.length && merged.every((s, idx) => s === prev[idx])) {
+          return prev;
+        }
+        return merged;
+      });
+      setHoldExpiryMs(earliestExpiryMs);
+      setHoldTimer(Math.max(1, Math.ceil((earliestExpiryMs - nowMs) / 1000)));
+    } else {
+      setHoldExpiryMs(null);
+      setHoldTimer((prev) => (prev === 0 ? 0 : null));
+      setSelectedSeats((prev) => (prev.length === 0 ? prev : []));
+    }
+  }, []);
 
   // Fetch flight info and seat layout (silent = true avoids unmounting form/seat map)
   const fetchFlight = useCallback(async (silent = false) => {
     try {
       if (!silent) setLoading(true);
       setError('');
-      const res = await fetch(`/api/flights/${id}`);
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const res = await fetch(`/api/flights/${id}`, { headers });
       const data = await res.json();
 
       if (!res.ok || !data.success) {
@@ -34,16 +71,19 @@ function FlightDetails() {
       }
 
       setFlight(data.flight);
+      syncHeldStateFromFlight(data.flight);
     } catch (err) {
       if (!silent) setError(err.message);
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [id]);
+  }, [id, token, syncHeldStateFromFlight]);
 
   useEffect(() => {
-    fetchFlight(false);
-  }, [fetchFlight]);
+    if (!authLoading) {
+      fetchFlight(false);
+    }
+  }, [authLoading, fetchFlight]);
 
   // Automatically place backend hold on guest-selected seats once redirected back after login
   useEffect(() => {
@@ -56,6 +96,15 @@ function FlightDetails() {
     }
     handledRestoreKeyRef.current = location.key;
 
+    const alreadyHeldSet = new Set(
+      (flight.seats || []).filter((s) => s.heldByMe).map((s) => s.seatNumber)
+    );
+    const seatsNeedingHold = seatsToRestore.filter((seatNum) => !alreadyHeldSet.has(seatNum));
+    if (seatsNeedingHold.length === 0) {
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: {} });
+      return;
+    }
+
     const holdRestoredSeats = async () => {
       try {
         const res = await fetch('/api/seats/hold', {
@@ -66,22 +115,17 @@ function FlightDetails() {
           },
           body: JSON.stringify({
             flightId: id,
-            seatNumbers: seatsToRestore,
+            seatNumbers: seatsNeedingHold,
           }),
         });
 
         const data = await res.json();
         if (!res.ok || !data.success) {
           setHoldError(data.message || 'Your selected seat could not be reserved. Please select again.');
-          setSelectedSeats([]);
-        } else {
-          setSelectedSeats(data.heldSeats || seatsToRestore);
-          setHoldTimer(data.holdDurationSeconds || 300);
         }
         await fetchFlight(true);
       } catch (err) {
         setHoldError('Network error reserving your selected seat. Please select again.');
-        setSelectedSeats([]);
       } finally {
         navigate(`${location.pathname}${location.search}`, { replace: true, state: {} });
       }
@@ -90,31 +134,58 @@ function FlightDetails() {
     holdRestoredSeats();
   }, [flight, authLoading, token, id, location.key, location.pathname, location.search, location.state, fetchFlight, navigate]);
 
-  // Hold timer countdown
-  const isHoldActive = holdTimer !== null && holdTimer > 0;
+  // Hold timer countdown synced against the earliest expiring held seat
   useEffect(() => {
-    if (!isHoldActive) return;
+    if (!holdExpiryMs) return;
+
+    const updateRemaining = () => {
+      const remaining = Math.max(0, Math.ceil((holdExpiryMs - Date.now()) / 1000));
+      setHoldTimer(remaining);
+      return remaining;
+    };
+
+    updateRemaining();
     const interval = setInterval(() => {
-      setHoldTimer((prev) => {
-        if (prev === null || prev <= 1) {
-          clearInterval(interval);
-          return 0;
-        }
-        return prev - 1;
-      });
+      if (updateRemaining() <= 0) {
+        clearInterval(interval);
+      }
     }, 1000);
     return () => clearInterval(interval);
-  }, [isHoldActive]);
+  }, [holdExpiryMs]);
 
-  // Handle hold expiration cleanly outside state updater
+  // Handle hold expiration cleanly outside interval callback
   useEffect(() => {
-    if (holdTimer === 0) {
-      setSelectedSeats([]);
-      setPassengerData({ passengers: [], isValid: false });
-      setHoldError('Your seat hold has expired. Please select your seats again.');
+    if (holdTimer !== 0) return;
+
+    const seatsToRelease = [...selectedSeatsRef.current];
+    setHoldExpiryMs(null);
+    setSelectedSeats([]);
+    setPassengerData({ passengers: [], isValid: false });
+    setHoldError('Your seat hold has expired. Please select your seats again.');
+
+    const cleanupExpired = async () => {
+      if (token && seatsToRelease.length > 0) {
+        try {
+          await fetch('/api/seats/release', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              flightId: id,
+              seatNumbers: seatsToRelease,
+            }),
+          });
+        } catch {
+          // Best effort cleanup for remaining seats
+        }
+      }
       fetchFlight(true);
-    }
-  }, [holdTimer, fetchFlight]);
+    };
+
+    cleanupExpired();
+  }, [holdTimer, token, id, fetchFlight]);
 
   // Handle seat click
   const handleSeatSelect = async (seatNumber) => {
@@ -154,12 +225,14 @@ function FlightDetails() {
         const data = await res.json();
         if (!res.ok || !data.success) {
           setHoldError(data.message || `Failed to release seat ${seatNumber}.`);
+          fetchFlight(true);
           return;
         }
 
         const updated = selectedSeats.filter((s) => s !== seatNumber);
         setSelectedSeats(updated);
         if (updated.length === 0) {
+          setHoldExpiryMs(null);
           setHoldTimer(null);
           setPassengerData({ passengers: [], isValid: false });
         }
@@ -193,7 +266,6 @@ function FlightDetails() {
       }
 
       setSelectedSeats((prev) => (prev.includes(seatNumber) ? prev : [...prev, seatNumber]));
-      setHoldTimer(data.holdDurationSeconds || 300);
       fetchFlight(true);
     } catch (err) {
       setHoldError('Network error holding seat. Please try again.');
@@ -380,7 +452,12 @@ function FlightDetails() {
               fontSize: '0.9rem',
             }}
           >
-            <span>⏱️ Seats held temporarily. Complete your reservation before the timer expires!</span>
+            <span>
+              ⏱️ Seats held temporarily.{' '}
+              {selectedSeats.length > 1
+                ? 'Complete your reservation before your earliest seat hold expires!'
+                : 'Complete your reservation before the timer expires!'}
+            </span>
             <strong style={{ fontSize: '1.1rem', letterSpacing: '1px' }}>{formatHoldTimer(holdTimer)}</strong>
           </div>
         )}
@@ -422,6 +499,7 @@ function FlightDetails() {
       {selectedSeats.length > 0 && (
         <PassengerForm
           selectedSeats={selectedSeats}
+          initialPassengers={restoredPassengers}
           onPassengersChange={handlePassengersChange}
         />
       )}

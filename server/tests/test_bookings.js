@@ -48,15 +48,23 @@ const api = async (method, url, token, body) => {
   return { status: res.status, body: await res.json() };
 };
 
-const registerUser = async (name, role) => {
+const registerCustomer = async (name) => {
   const { status, body } = await api('POST', '/api/auth/register', null, {
     name,
     email: `${name.toLowerCase().replace(/\s/g, '_')}_${Date.now()}@skytrip.com`,
     password: 'Password@123',
-    phone: '98765' + String(Date.now()).slice(-5),
-    role
+    phone: '98765' + String(Date.now()).slice(-5)
   });
   if (status !== 201 || !body.token) throw new Error(`Register failed: ${JSON.stringify(body)}`);
+  return body.token;
+};
+
+const loginAdmin = async () => {
+  const { status, body } = await api('POST', '/api/auth/login', null, {
+    email: process.env.SEED_ADMIN_EMAIL || 'admin@skytrip.com',
+    password: process.env.SEED_ADMIN_PASSWORD || 'Admin@123'
+  });
+  if (status !== 200 || !body.token) throw new Error(`Admin login failed (run npm run seed first): ${JSON.stringify(body)}`);
   return body.token;
 };
 
@@ -83,9 +91,9 @@ function testRefundCalculator() {
 async function testBookingApi() {
   console.log('\nPart B: booking API');
 
-  const adminToken = await registerUser('Booking Admin', 'ADMIN');
-  const userToken = await registerUser('Booking Tester', 'CUSTOMER');
-  const otherToken = await registerUser('Other Tester', 'CUSTOMER');
+  const adminToken = await loginAdmin();
+  const userToken = await registerCustomer('Booking Tester');
+  const otherToken = await registerCustomer('Other Tester');
 
   // Admin creates a flight departing in 100 hours -> cancellation should give 75%
   const flightNumber = `T4${String(Date.now()).slice(-5)}`;

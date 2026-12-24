@@ -1,5 +1,37 @@
 const mongoose = require('mongoose');
+const jwt = require('jsonwebtoken');
 const Flight = require('../models/Flight');
+const Booking = require('../models/Booking');
+
+const IST_OFFSET_MS = 330 * 60 * 1000; // India Standard Time (UTC+05:30)
+
+const getISTDateRange = (dateStr) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr).trim());
+  if (!match) return null;
+  const [, y, m, d] = match;
+  const utcMidnightMs = Date.UTC(Number(y), Number(m) - 1, Number(d));
+  const startOfDay = new Date(utcMidnightMs - IST_OFFSET_MS);
+  const endOfDay = new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000 - 1);
+  return { startOfDay, endOfDay };
+};
+
+const getISTHours = (dateValue) =>
+  new Date(new Date(dateValue).getTime() + IST_OFFSET_MS).getUTCHours();
+
+const getISTDateString = (dateValue) =>
+  new Date(new Date(dateValue).getTime() + IST_OFFSET_MS).toISOString().split('T')[0];
+
+const getOptionalUserId = (req) => {
+  try {
+    const authHeader = req.headers?.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+    const token = authHeader.split(' ')[1];
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    return decoded?.id ? String(decoded.id) : null;
+  } catch {
+    return null;
+  }
+};
 
 // In-memory fallback dataset for seamless local development when MongoDB is offline
 let memoryFlights = [
@@ -95,11 +127,10 @@ const searchFlights = async (req, res, next) => {
       if (from) query.sourceAirport = from.trim().toUpperCase();
       if (to) query.destinationAirport = to.trim().toUpperCase();
       if (date) {
-        const startOfDay = new Date(date);
-        startOfDay.setUTCHours(0, 0, 0, 0);
-        const endOfDay = new Date(date);
-        endOfDay.setUTCHours(23, 59, 59, 999);
-        query.departureTime = { $gte: startOfDay, $lte: endOfDay };
+        const range = getISTDateRange(date);
+        if (range) {
+          query.departureTime = { $gte: range.startOfDay, $lte: range.endOfDay };
+        }
       }
 
       let sortOptions = { departureTime: 1 };
@@ -114,7 +145,7 @@ const searchFlights = async (req, res, next) => {
         if (from && f.sourceAirport !== from.trim().toUpperCase()) return false;
         if (to && f.destinationAirport !== to.trim().toUpperCase()) return false;
         if (date) {
-          const fDate = new Date(f.departureTime).toISOString().split('T')[0];
+          const fDate = getISTDateString(f.departureTime);
           if (fDate !== date) return false;
         }
         return true;
@@ -129,10 +160,10 @@ const searchFlights = async (req, res, next) => {
       }
     }
 
-    // Time band filter
+    // Time band filter (in IST)
     if (timeBand) {
       flightDocs = flightDocs.filter((f) => {
-        const hour = new Date(f.departureTime).getUTCHours();
+        const hour = getISTHours(f.departureTime);
         if (timeBand === 'morning') return hour >= 6 && hour < 12;
         if (timeBand === 'afternoon') return hour >= 12 && hour < 17;
         if (timeBand === 'evening') return hour >= 17 && hour < 21;
@@ -149,12 +180,17 @@ const searchFlights = async (req, res, next) => {
       });
     }
 
+    const now = new Date();
     const flights = flightDocs.map((f) => {
       const availableSeats =
         typeof f.availableSeatsCount === 'number'
           ? f.availableSeatsCount
           : Array.isArray(f.seats)
-          ? f.seats.filter((s) => s.seatStatus === 'AVAILABLE').length
+          ? f.seats.filter(
+              (s) =>
+                s.seatStatus === 'AVAILABLE' ||
+                (s.seatStatus === 'HOLD' && s.heldUntil && new Date(s.heldUntil) <= now)
+            ).length
           : 0;
 
       return {
@@ -189,8 +225,15 @@ const searchFlights = async (req, res, next) => {
 const getFlightById = async (req, res, next) => {
   try {
     let flight = null;
+    const currentUserId = getOptionalUserId(req);
 
     if (mongoose.connection.readyState === 1) {
+      if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+        return res.status(404).json({
+          success: false,
+          message: 'Flight not found',
+        });
+      }
       flight = await Flight.findById(req.params.id);
     } else {
       flight = memoryFlights.find(
@@ -205,6 +248,31 @@ const getFlightById = async (req, res, next) => {
       });
     }
 
+    const now = new Date();
+    const serializedSeats = (flight.seats || []).map((seatDoc) => {
+      const seat = typeof seatDoc.toObject === 'function' ? seatDoc.toObject() : { ...seatDoc };
+      const holdExpired =
+        seat.seatStatus === 'HOLD' && seat.heldUntil && new Date(seat.heldUntil) <= now;
+      const effectiveStatus = holdExpired ? 'AVAILABLE' : seat.seatStatus;
+      const heldByMe = Boolean(
+        currentUserId &&
+          effectiveStatus === 'HOLD' &&
+          seat.heldBy &&
+          seat.heldBy.toString() === currentUserId
+      );
+
+      return {
+        _id: seat._id,
+        seatNumber: seat.seatNumber,
+        seatClass: seat.seatClass,
+        seatType: seat.seatType,
+        seatStatus: effectiveStatus,
+        heldUntil: effectiveStatus === 'HOLD' ? seat.heldUntil : null,
+        heldByMe,
+        price: seat.price,
+      };
+    });
+
     return res.json({
       success: true,
       flight: {
@@ -218,7 +286,7 @@ const getFlightById = async (req, res, next) => {
         baseFare: flight.baseFare,
         taxes: flight.taxes || 350,
         businessMultiplier: flight.businessMultiplier || 1.5,
-        seats: flight.seats || [],
+        seats: serializedSeats,
       },
     });
   } catch (error) {
@@ -357,10 +425,34 @@ const deleteFlight = async (req, res, next) => {
     let flightNumber = '';
 
     if (mongoose.connection.readyState === 1) {
-      const flight = await Flight.findByIdAndDelete(req.params.id);
-      if (flight) {
-        deleted = true;
-        flightNumber = flight.flightNumber;
+      if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+        return res.status(404).json({
+          success: false,
+          message: 'Flight not found',
+        });
+      }
+
+      const existing = await Flight.findById(req.params.id);
+      if (existing) {
+        const hasActiveBooking = await Booking.exists({
+          flightId: req.params.id,
+          status: 'CONFIRMED',
+        });
+        const hasBookedSeats =
+          Array.isArray(existing.seats) && existing.seats.some((s) => s.seatStatus === 'BOOKED');
+
+        if (hasActiveBooking || hasBookedSeats) {
+          return res.status(409).json({
+            success: false,
+            message: `Cannot delete flight ${existing.flightNumber} because it has active confirmed booking(s).`,
+          });
+        }
+
+        const flight = await Flight.findByIdAndDelete(req.params.id);
+        if (flight) {
+          deleted = true;
+          flightNumber = flight.flightNumber;
+        }
       }
     } else {
       const idx = memoryFlights.findIndex(
