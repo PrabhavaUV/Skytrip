@@ -1,4 +1,101 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+
+const createEmptyPassenger = (seatNumber) => ({
+  seatNumber,
+  fullName: '',
+  age: '',
+  email: '',
+  phone: '',
+  aadhaarNumber: '',
+  passportNumber: '',
+  mealPreference: 'VEG',
+});
+
+const evaluatePassengers = (passengerList) => {
+  const allErrors = {};
+  const aadhaarSet = new Set();
+  const phoneSet = new Set();
+  const passportSet = new Set();
+
+  passengerList.forEach((p) => {
+    const pErrors = {};
+
+    if (!p.fullName || !p.fullName.trim()) {
+      pErrors.fullName = 'Full name is required';
+    }
+
+    const ageStr = String(p.age ?? '').trim();
+    const ageNum = Number(ageStr);
+    if (!ageStr || !Number.isInteger(ageNum) || ageNum < 1 || ageNum > 120) {
+      pErrors.age = 'Enter a valid age (1-120)';
+    }
+
+    if (!p.phone || !/^\d{10}$/.test(p.phone.trim())) {
+      pErrors.phone = 'Phone number must be 10 digits';
+    }
+
+    if (!p.aadhaarNumber || !/^\d{12}$/.test(p.aadhaarNumber.trim())) {
+      pErrors.aadhaarNumber = 'Aadhaar must be exactly 12 digits';
+    }
+
+    if (p.passportNumber && p.passportNumber.trim()) {
+      if (!/^[A-Za-z0-9]{6,20}$/.test(p.passportNumber.trim())) {
+        pErrors.passportNumber = 'Passport must be 6-20 alphanumeric characters';
+      }
+    }
+
+    const cleanAadhaar = p.aadhaarNumber ? p.aadhaarNumber.trim() : '';
+    const cleanPhone = p.phone ? p.phone.trim() : '';
+    const cleanPassport = p.passportNumber ? p.passportNumber.trim().toUpperCase() : '';
+
+    if (cleanAadhaar) {
+      if (aadhaarSet.has(cleanAadhaar)) {
+        pErrors.aadhaarNumber = 'Duplicate detected: every passenger must have unique identification';
+      } else {
+        aadhaarSet.add(cleanAadhaar);
+      }
+    }
+
+    if (cleanPhone) {
+      if (phoneSet.has(cleanPhone)) {
+        pErrors.phone = 'Duplicate phone number detected across passengers';
+      } else {
+        phoneSet.add(cleanPhone);
+      }
+    }
+
+    if (cleanPassport) {
+      if (passportSet.has(cleanPassport)) {
+        pErrors.passportNumber = 'Duplicate passport number detected';
+      } else {
+        passportSet.add(cleanPassport);
+      }
+    }
+
+    if (Object.keys(pErrors).length > 0) {
+      allErrors[p.seatNumber] = pErrors;
+    }
+  });
+
+  const isValid =
+    passengerList.length > 0 &&
+    Object.keys(allErrors).length === 0 &&
+    passengerList.every((p) => {
+      const ageStr = String(p.age ?? '').trim();
+      const ageNum = Number(ageStr);
+      return (
+        p.fullName.trim() &&
+        ageStr &&
+        Number.isInteger(ageNum) &&
+        ageNum >= 1 &&
+        ageNum <= 120 &&
+        /^\d{10}$/.test(p.phone.trim()) &&
+        /^\d{12}$/.test(p.aadhaarNumber.trim())
+      );
+    });
+
+  return { isValid, allErrors };
+};
 
 /**
  * Dynamic Passenger Details Form
@@ -7,133 +104,73 @@ import React, { useState, useEffect } from 'react';
  *  - onPassengersChange: ({ passengers, isValid, errors }) => void
  */
 function PassengerForm({ selectedSeats = [], onPassengersChange }) {
-  // Initialize or synchronize passenger state with selectedSeats
-  const [passengers, setPassengers] = useState([]);
+  const [passengers, setPassengers] = useState(() => selectedSeats.map(createEmptyPassenger));
+  const [touchedFields, setTouchedFields] = useState({});
   const [errors, setErrors] = useState({});
 
+  const onPassengersChangeRef = useRef(onPassengersChange);
   useEffect(() => {
-    setPassengers((prevPassengers) => {
-      return selectedSeats.map((seatNum) => {
-        const existing = prevPassengers.find((p) => p.seatNumber === seatNum);
-        if (existing) return existing;
+    onPassengersChangeRef.current = onPassengersChange;
+  }, [onPassengersChange]);
 
-        return {
-          seatNumber: seatNum,
-          fullName: '',
-          age: '',
-          email: '',
-          phone: '',
-          aadhaarNumber: '',
-          passportNumber: '',
-          mealPreference: 'VEG',
-        };
+  // Synchronize passenger entries whenever seats are added or removed
+  useEffect(() => {
+    setPassengers((prevPassengers) =>
+      selectedSeats.map((seatNum) => {
+        const existing = prevPassengers.find((p) => p.seatNumber === seatNum);
+        return existing || createEmptyPassenger(seatNum);
+      })
+    );
+
+    setTouchedFields((prev) => {
+      const next = {};
+      Object.keys(prev).forEach((key) => {
+        const seatNum = key.split('.')[0];
+        if (selectedSeats.includes(seatNum)) {
+          next[key] = prev[key];
+        }
       });
+      return next;
     });
   }, [selectedSeats]);
 
-  // Validation function
-  const validateForm = (passengerList) => {
-    const newErrors = {};
-    const aadhaarSet = new Set();
-    const phoneSet = new Set();
-    const passportSet = new Set();
+  // Re-evaluate validity and notify parent whenever passengers change (including seat add/remove)
+  useEffect(() => {
+    const { isValid, allErrors } = evaluatePassengers(passengers);
+    const visibleErrors = {};
 
-    passengerList.forEach((p, idx) => {
-      const pErrors = {};
-
-      // Name check
-      if (!p.fullName || !p.fullName.trim()) {
-        pErrors.fullName = 'Full name is required';
-      }
-
-      // Age check
-      const ageNum = parseInt(p.age, 10);
-      if (!p.age || isNaN(ageNum) || ageNum < 1 || ageNum > 120) {
-        pErrors.age = 'Enter a valid age (1-120)';
-      }
-
-      // Phone check
-      if (!p.phone || !/^\d{10}$/.test(p.phone.trim())) {
-        pErrors.phone = 'Phone number must be 10 digits';
-      }
-
-      // Aadhaar check (exact 12 numeric digits)
-      if (!p.aadhaarNumber || !/^\d{12}$/.test(p.aadhaarNumber.trim())) {
-        pErrors.aadhaarNumber = 'Aadhaar must be exactly 12 digits';
-      }
-
-      // Passport check (optional 6-20 alphanumeric)
-      if (p.passportNumber && p.passportNumber.trim()) {
-        if (!/^[A-Za-z0-9]{6,20}$/.test(p.passportNumber.trim())) {
-          pErrors.passportNumber = 'Passport must be 6-20 alphanumeric characters';
+    Object.entries(allErrors).forEach(([seatNum, seatErrors]) => {
+      const filteredSeatErrors = {};
+      Object.entries(seatErrors).forEach(([field, message]) => {
+        if (touchedFields[`${seatNum}.${field}`]) {
+          filteredSeatErrors[field] = message;
         }
-      }
-
-      // Duplicate check across passengers
-      const cleanAadhaar = p.aadhaarNumber ? p.aadhaarNumber.trim() : '';
-      const cleanPhone = p.phone ? p.phone.trim() : '';
-      const cleanPassport = p.passportNumber ? p.passportNumber.trim().toUpperCase() : '';
-
-      if (cleanAadhaar) {
-        if (aadhaarSet.has(cleanAadhaar)) {
-          pErrors.aadhaarNumber = 'Duplicate detected: every passenger must have unique identification';
-        } else {
-          aadhaarSet.add(cleanAadhaar);
-        }
-      }
-
-      if (cleanPhone) {
-        if (phoneSet.has(cleanPhone)) {
-          pErrors.phone = 'Duplicate phone number detected across passengers';
-        } else {
-          phoneSet.add(cleanPhone);
-        }
-      }
-
-      if (cleanPassport) {
-        if (passportSet.has(cleanPassport)) {
-          pErrors.passportNumber = 'Duplicate passport number detected';
-        } else {
-          passportSet.add(cleanPassport);
-        }
-      }
-
-      if (Object.keys(pErrors).length > 0) {
-        newErrors[p.seatNumber] = pErrors;
+      });
+      if (Object.keys(filteredSeatErrors).length > 0) {
+        visibleErrors[seatNum] = filteredSeatErrors;
       }
     });
 
-    const isValid =
-      passengerList.length > 0 &&
-      Object.keys(newErrors).length === 0 &&
-      passengerList.every(
-        (p) =>
-          p.fullName.trim() &&
-          p.age &&
-          /^\d{10}$/.test(p.phone.trim()) &&
-          /^\d{12}$/.test(p.aadhaarNumber.trim())
-      );
-
-    setErrors(newErrors);
-
-    if (onPassengersChange) {
-      onPassengersChange({
-        passengers: passengerList,
+    setErrors(visibleErrors);
+    if (onPassengersChangeRef.current) {
+      onPassengersChangeRef.current({
+        passengers,
         isValid,
-        errors: newErrors,
+        errors: allErrors,
       });
     }
+  }, [passengers, touchedFields]);
+
+  const markFieldTouched = (seatNumber, field) => {
+    const key = `${seatNumber}.${field}`;
+    setTouchedFields((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
   };
 
   const handleFieldChange = (seatNumber, field, value) => {
-    const updated = passengers.map((p) => {
-      if (p.seatNumber === seatNumber) {
-        return { ...p, [field]: value };
-      }
-      return p;
-    });
-    setPassengers(updated);
-    validateForm(updated);
+    markFieldTouched(seatNumber, field);
+    setPassengers((prev) =>
+      prev.map((p) => (p.seatNumber === seatNumber ? { ...p, [field]: value } : p))
+    );
   };
 
   if (selectedSeats.length === 0) {
@@ -223,6 +260,7 @@ function PassengerForm({ selectedSeats = [], onPassengersChange }) {
                     value={passenger.fullName}
                     placeholder="e.g. Rahul Sharma"
                     onChange={(e) => handleFieldChange(passenger.seatNumber, 'fullName', e.target.value)}
+                    onBlur={() => markFieldTouched(passenger.seatNumber, 'fullName')}
                     style={{
                       width: '100%',
                       padding: '0.65rem 0.85rem',
@@ -252,6 +290,7 @@ function PassengerForm({ selectedSeats = [], onPassengersChange }) {
                     value={passenger.age}
                     placeholder="e.g. 28"
                     onChange={(e) => handleFieldChange(passenger.seatNumber, 'age', e.target.value)}
+                    onBlur={() => markFieldTouched(passenger.seatNumber, 'age')}
                     style={{
                       width: '100%',
                       padding: '0.65rem 0.85rem',
@@ -280,6 +319,7 @@ function PassengerForm({ selectedSeats = [], onPassengersChange }) {
                     value={passenger.phone}
                     placeholder="e.g. 9876543210"
                     onChange={(e) => handleFieldChange(passenger.seatNumber, 'phone', e.target.value)}
+                    onBlur={() => markFieldTouched(passenger.seatNumber, 'phone')}
                     style={{
                       width: '100%',
                       padding: '0.65rem 0.85rem',
@@ -308,6 +348,7 @@ function PassengerForm({ selectedSeats = [], onPassengersChange }) {
                     value={passenger.aadhaarNumber}
                     placeholder="12 digit Aadhaar"
                     onChange={(e) => handleFieldChange(passenger.seatNumber, 'aadhaarNumber', e.target.value)}
+                    onBlur={() => markFieldTouched(passenger.seatNumber, 'aadhaarNumber')}
                     style={{
                       width: '100%',
                       padding: '0.65rem 0.85rem',
@@ -336,6 +377,7 @@ function PassengerForm({ selectedSeats = [], onPassengersChange }) {
                     value={passenger.passportNumber}
                     placeholder="e.g. A1234567"
                     onChange={(e) => handleFieldChange(passenger.seatNumber, 'passportNumber', e.target.value.toUpperCase())}
+                    onBlur={() => markFieldTouched(passenger.seatNumber, 'passportNumber')}
                     style={{
                       width: '100%',
                       padding: '0.65rem 0.85rem',

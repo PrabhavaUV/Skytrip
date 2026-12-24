@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 const Register = () => {
@@ -15,6 +15,7 @@ const Register = () => {
 
   const { login } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const handleChange = (e) => {
     setFormData((prev) => ({
@@ -64,7 +65,12 @@ const Register = () => {
 
       // Automatically sign in the newly registered user
       login(data.user, data.token);
-      navigate('/');
+      if (data.user?.role === 'ADMIN') {
+        navigate('/admin/add-flight');
+      } else {
+        const redirectPath = location.state?.from || '/';
+        navigate(redirectPath, { state: location.state });
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -194,7 +200,7 @@ const Register = () => {
 
         <div style={{ textAlign: 'center', marginTop: '1.5rem', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
           Already have an account?{' '}
-          <Link to="/login" style={{ fontWeight: 600 }}>
+          <Link to="/login" state={location.state} style={{ fontWeight: 600 }}>
             Sign in
           </Link>
         </div>

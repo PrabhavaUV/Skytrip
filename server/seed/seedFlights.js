@@ -5,106 +5,214 @@ const User = require('../models/User');
 
 dotenv.config();
 
+function buildDeparture(daysFromToday, hourLocal, minuteLocal = 0) {
+  const now = new Date();
+  return new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + daysFromToday,
+    hourLocal,
+    minuteLocal,
+    0,
+    0
+  );
+}
+
+function buildFlightSchedule({ daysFromToday, hourLocal, minuteLocal = 0, durationMinutes, ...rest }) {
+  const departureTime = buildDeparture(daysFromToday, hourLocal, minuteLocal);
+  const arrivalTime = new Date(departureTime.getTime() + durationMinutes * 60 * 1000);
+  return {
+    ...rest,
+    departureTime,
+    arrivalTime,
+  };
+}
+
+// Covers all 6 Home page popular routes on tomorrow's default search date (Day +1),
+// plus additional departures across upcoming days for date switching and refund tiers.
 const flights = [
-  {
+  buildFlightSchedule({
     flightNumber: 'SKY-101',
     aircraftType: 'Boeing 737-800',
     sourceAirport: 'BLR',
     destinationAirport: 'DEL',
-    departureTime: new Date(Date.now() + 86400000 * 1), // Tomorrow (matches default search date)
-    arrivalTime: new Date(Date.now() + 86400000 * 1 + 1000 * 60 * 165), // +2h45m
+    daysFromToday: 1,
+    hourLocal: 8,
+    minuteLocal: 30,
+    durationMinutes: 165,
     baseFare: 4500,
     taxes: 350,
     businessMultiplier: 1.6,
-  },
-  {
+  }),
+  buildFlightSchedule({
     flightNumber: 'SKY-102',
     aircraftType: 'Airbus A320neo',
     sourceAirport: 'BLR',
     destinationAirport: 'DEL',
-    departureTime: new Date(Date.now() + 86400000 * 1 + 1000 * 60 * 360), // Tomorrow evening
-    arrivalTime: new Date(Date.now() + 86400000 * 1 + 1000 * 60 * 525),
+    daysFromToday: 1,
+    hourLocal: 18,
+    minuteLocal: 30,
+    durationMinutes: 165,
     baseFare: 5200,
     taxes: 350,
     businessMultiplier: 1.5,
-  },
-  {
+  }),
+  buildFlightSchedule({
     flightNumber: 'SKY-103',
     aircraftType: 'Boeing 737-800',
     sourceAirport: 'BLR',
     destinationAirport: 'DEL',
-    departureTime: new Date(Date.now() + 86400000 * 2), // 2 days from now
-    arrivalTime: new Date(Date.now() + 86400000 * 2 + 1000 * 60 * 165),
+    daysFromToday: 2,
+    hourLocal: 9,
+    minuteLocal: 30,
+    durationMinutes: 165,
     baseFare: 4600,
     taxes: 350,
     businessMultiplier: 1.6,
-  },
-  {
+  }),
+  buildFlightSchedule({
     flightNumber: 'SKY-104',
     aircraftType: 'Airbus A320neo',
     sourceAirport: 'BLR',
     destinationAirport: 'DEL',
-    departureTime: new Date(Date.now() + 86400000 * 2 + 1000 * 60 * 360),
-    arrivalTime: new Date(Date.now() + 86400000 * 2 + 1000 * 60 * 525),
+    daysFromToday: 2,
+    hourLocal: 19,
+    minuteLocal: 30,
+    durationMinutes: 165,
     baseFare: 5300,
     taxes: 350,
     businessMultiplier: 1.5,
-  },
-  {
+  }),
+  buildFlightSchedule({
     flightNumber: 'SKY-205',
     aircraftType: 'Boeing 737 Max 8',
     sourceAirport: 'BOM',
     destinationAirport: 'GOI',
-    departureTime: new Date(Date.now() + 86400000 * 3),
-    arrivalTime: new Date(Date.now() + 86400000 * 3 + 1000 * 60 * 75), // 1h15m
+    daysFromToday: 1,
+    hourLocal: 10,
+    minuteLocal: 15,
+    durationMinutes: 75,
     baseFare: 2900,
     taxes: 250,
     businessMultiplier: 1.4,
-  },
-  {
+  }),
+  buildFlightSchedule({
+    flightNumber: 'SKY-206',
+    aircraftType: 'Airbus A320neo',
+    sourceAirport: 'BOM',
+    destinationAirport: 'GOI',
+    daysFromToday: 3,
+    hourLocal: 15,
+    minuteLocal: 30,
+    durationMinutes: 75,
+    baseFare: 3100,
+    taxes: 250,
+    businessMultiplier: 1.4,
+  }),
+  buildFlightSchedule({
     flightNumber: 'SKY-308',
     aircraftType: 'Airbus A321neo',
     sourceAirport: 'DEL',
     destinationAirport: 'BOM',
-    departureTime: new Date(Date.now() + 86400000 * 4),
-    arrivalTime: new Date(Date.now() + 86400000 * 4 + 1000 * 60 * 130), // 2h10m
+    daysFromToday: 1,
+    hourLocal: 13,
+    minuteLocal: 30,
+    durationMinutes: 130,
     baseFare: 4200,
     taxes: 350,
     businessMultiplier: 1.5,
-  },
-  {
+  }),
+  buildFlightSchedule({
+    flightNumber: 'SKY-309',
+    aircraftType: 'Boeing 737-800',
+    sourceAirport: 'DEL',
+    destinationAirport: 'BOM',
+    daysFromToday: 4,
+    hourLocal: 19,
+    minuteLocal: 0,
+    durationMinutes: 130,
+    baseFare: 4400,
+    taxes: 350,
+    businessMultiplier: 1.5,
+  }),
+  buildFlightSchedule({
     flightNumber: 'SKY-412',
     aircraftType: 'Boeing 737-800',
     sourceAirport: 'BLR',
     destinationAirport: 'BOM',
-    departureTime: new Date(Date.now() + 86400000 * 2),
-    arrivalTime: new Date(Date.now() + 86400000 * 2 + 1000 * 60 * 100), // 1h40m
+    daysFromToday: 1,
+    hourLocal: 16,
+    minuteLocal: 0,
+    durationMinutes: 100,
     baseFare: 3600,
     taxes: 300,
     businessMultiplier: 1.5,
-  },
-  {
+  }),
+  buildFlightSchedule({
+    flightNumber: 'SKY-413',
+    aircraftType: 'Airbus A320neo',
+    sourceAirport: 'BLR',
+    destinationAirport: 'BOM',
+    daysFromToday: 2,
+    hourLocal: 8,
+    minuteLocal: 45,
+    durationMinutes: 100,
+    baseFare: 3800,
+    taxes: 300,
+    businessMultiplier: 1.5,
+  }),
+  buildFlightSchedule({
     flightNumber: 'SKY-515',
     aircraftType: 'Airbus A320',
     sourceAirport: 'HYD',
     destinationAirport: 'DEL',
-    departureTime: new Date(Date.now() + 86400000 * 3),
-    arrivalTime: new Date(Date.now() + 86400000 * 3 + 1000 * 60 * 135), // 2h15m
+    daysFromToday: 1,
+    hourLocal: 11,
+    minuteLocal: 30,
+    durationMinutes: 135,
     baseFare: 3900,
     taxes: 320,
     businessMultiplier: 1.5,
-  },
-  {
+  }),
+  buildFlightSchedule({
+    flightNumber: 'SKY-516',
+    aircraftType: 'Boeing 737 Max 8',
+    sourceAirport: 'HYD',
+    destinationAirport: 'DEL',
+    daysFromToday: 3,
+    hourLocal: 17,
+    minuteLocal: 45,
+    durationMinutes: 135,
+    baseFare: 4100,
+    taxes: 320,
+    businessMultiplier: 1.5,
+  }),
+  buildFlightSchedule({
     flightNumber: 'SKY-620',
     aircraftType: 'Airbus A321neo',
     sourceAirport: 'MAA',
     destinationAirport: 'DEL',
-    departureTime: new Date(Date.now() + 86400000 * 5),
-    arrivalTime: new Date(Date.now() + 86400000 * 5 + 1000 * 60 * 170), // 2h50m
+    daysFromToday: 1,
+    hourLocal: 20,
+    minuteLocal: 0,
+    durationMinutes: 170,
     baseFare: 4800,
     taxes: 350,
     businessMultiplier: 1.6,
-  },
+  }),
+  buildFlightSchedule({
+    flightNumber: 'SKY-621',
+    aircraftType: 'Boeing 737-800',
+    sourceAirport: 'MAA',
+    destinationAirport: 'DEL',
+    daysFromToday: 5,
+    hourLocal: 10,
+    minuteLocal: 30,
+    durationMinutes: 170,
+    baseFare: 5000,
+    taxes: 350,
+    businessMultiplier: 1.6,
+  }),
 ];
 
 function generateSeats(baseFare, businessMultiplier = 1.5, businessRows = 2, businessCols = 2, economyRows = 8, economyCols = 6) {

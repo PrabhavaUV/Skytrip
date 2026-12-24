@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import SeatMap from '../components/SeatMap';
@@ -8,22 +8,23 @@ function FlightDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, token } = useAuth();
+  const { user, token, loading: authLoading } = useAuth();
 
   const [flight, setFlight] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Restore selected seats if returning from login
-  const [selectedSeats, setSelectedSeats] = useState(location.state?.selectedSeats || []);
+  // Selected seats are populated only after backend hold succeeds
+  const [selectedSeats, setSelectedSeats] = useState([]);
   const [passengerData, setPassengerData] = useState({ passengers: [], isValid: false });
   const [holdError, setHoldError] = useState('');
   const [holdTimer, setHoldTimer] = useState(null); // seconds remaining
+  const handledRestoreKeyRef = useRef(null);
 
-  // Fetch flight info and seat layout
-  const fetchFlight = async () => {
+  // Fetch flight info and seat layout (silent = true avoids unmounting form/seat map)
+  const fetchFlight = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError('');
       const res = await fetch(`/api/flights/${id}`);
       const data = await res.json();
@@ -34,32 +35,86 @@ function FlightDetails() {
 
       setFlight(data.flight);
     } catch (err) {
-      setError(err.message);
+      if (!silent) setError(err.message);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchFlight();
   }, [id]);
 
-  // Hold timer countdown
   useEffect(() => {
-    if (holdTimer === null || holdTimer <= 0) return;
+    fetchFlight(false);
+  }, [fetchFlight]);
+
+  // Automatically place backend hold on guest-selected seats once redirected back after login
+  useEffect(() => {
+    const seatsToRestore = location.state?.selectedSeats;
+    if (!flight || authLoading || !token || !Array.isArray(seatsToRestore) || seatsToRestore.length === 0) {
+      return;
+    }
+    if (handledRestoreKeyRef.current === location.key) {
+      return;
+    }
+    handledRestoreKeyRef.current = location.key;
+
+    const holdRestoredSeats = async () => {
+      try {
+        const res = await fetch('/api/seats/hold', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            flightId: id,
+            seatNumbers: seatsToRestore,
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          setHoldError(data.message || 'Your selected seat could not be reserved. Please select again.');
+          setSelectedSeats([]);
+        } else {
+          setSelectedSeats(data.heldSeats || seatsToRestore);
+          setHoldTimer(data.holdDurationSeconds || 300);
+        }
+        await fetchFlight(true);
+      } catch (err) {
+        setHoldError('Network error reserving your selected seat. Please select again.');
+        setSelectedSeats([]);
+      } finally {
+        navigate(`${location.pathname}${location.search}`, { replace: true, state: {} });
+      }
+    };
+
+    holdRestoredSeats();
+  }, [flight, authLoading, token, id, location.key, location.pathname, location.search, location.state, fetchFlight, navigate]);
+
+  // Hold timer countdown
+  const isHoldActive = holdTimer !== null && holdTimer > 0;
+  useEffect(() => {
+    if (!isHoldActive) return;
     const interval = setInterval(() => {
       setHoldTimer((prev) => {
-        if (prev <= 1) {
+        if (prev === null || prev <= 1) {
           clearInterval(interval);
-          // Auto refresh seats when hold expires
-          fetchFlight();
           return 0;
         }
         return prev - 1;
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [holdTimer]);
+  }, [isHoldActive]);
+
+  // Handle hold expiration cleanly outside state updater
+  useEffect(() => {
+    if (holdTimer === 0) {
+      setSelectedSeats([]);
+      setPassengerData({ passengers: [], isValid: false });
+      setHoldError('Your seat hold has expired. Please select your seats again.');
+      fetchFlight(true);
+    }
+  }, [holdTimer, fetchFlight]);
 
   // Handle seat click
   const handleSeatSelect = async (seatNumber) => {
@@ -84,7 +139,7 @@ function FlightDetails() {
     // Toggle seat if already selected
     if (selectedSeats.includes(seatNumber)) {
       try {
-        await fetch('/api/seats/release', {
+        const res = await fetch('/api/seats/release', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -96,12 +151,22 @@ function FlightDetails() {
           }),
         });
 
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          setHoldError(data.message || `Failed to release seat ${seatNumber}.`);
+          return;
+        }
+
         const updated = selectedSeats.filter((s) => s !== seatNumber);
         setSelectedSeats(updated);
-        if (updated.length === 0) setHoldTimer(null);
-        fetchFlight();
+        if (updated.length === 0) {
+          setHoldTimer(null);
+          setPassengerData({ passengers: [], isValid: false });
+        }
+        fetchFlight(true);
       } catch (err) {
         console.error('Failed to release seat:', err);
+        setHoldError('Network error releasing seat. Please try again.');
       }
       return;
     }
@@ -123,22 +188,22 @@ function FlightDetails() {
       const data = await res.json();
       if (!res.ok || !data.success) {
         setHoldError(data.message || `Seat ${seatNumber} could not be reserved.`);
-        fetchFlight();
+        fetchFlight(true);
         return;
       }
 
-      setSelectedSeats((prev) => [...prev, seatNumber]);
+      setSelectedSeats((prev) => (prev.includes(seatNumber) ? prev : [...prev, seatNumber]));
       setHoldTimer(data.holdDurationSeconds || 300);
-      fetchFlight();
+      fetchFlight(true);
     } catch (err) {
       setHoldError('Network error holding seat. Please try again.');
     }
   };
 
   // Passenger data change handler
-  const handlePassengersChange = (formState) => {
+  const handlePassengersChange = useCallback((formState) => {
     setPassengerData(formState);
-  };
+  }, []);
 
   // Calculate pricing breakdown
   const selectedSeatObjects = flight?.seats?.filter((s) => selectedSeats.includes(s.seatNumber)) || [];

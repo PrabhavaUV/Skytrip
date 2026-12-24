@@ -13,10 +13,14 @@ const POPULAR_ROUTES = [
 function Home() {
   const navigate = useNavigate();
 
-  // Tomorrow's date formatted as YYYY-MM-DD
+  // Tomorrow's date formatted as YYYY-MM-DD in local time
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
-  const defaultDate = tomorrow.toISOString().split('T')[0];
+  const defaultDate = [
+    tomorrow.getFullYear(),
+    String(tomorrow.getMonth() + 1).padStart(2, '0'),
+    String(tomorrow.getDate()).padStart(2, '0'),
+  ].join('-');
 
   const [from, setFrom] = useState('BLR');
   const [to, setTo] = useState('DEL');
